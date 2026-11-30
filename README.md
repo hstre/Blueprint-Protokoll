@@ -49,6 +49,20 @@ The specification covers:
 
 **A working MVP implementation now lives in [`blueprint-studio/`](./blueprint-studio/)** — a local desktop app (Windows `.exe` installer, macOS `.dmg`) implementing the core of the specification: the claim graph editor, mandatory-block scaffolding, the validation compiler with gate logic, the Δ-log with enforced change rationales, immutable snapshots, the cascade ("tremor") system, and the three role-separated AI modes (exploration / precision / adversarial) with mandatory attack responses. Installers are built by GitHub Actions (`Blueprint Studio — Build Installers` workflow); see [`blueprint-studio/README.md`](./blueprint-studio/README.md) for details.
 
+
+### Blueprint Studio in action
+
+This fictional Versailles example shows how an AI objection prompts a revision. The original claim says the ditch lowers water levels everywhere. The revised claim covers only the measured test plot, and the reason for the change appears in the revision history.
+
+![Blueprint Studio showing the Versailles claim graph, the AI objection, and the documented revision](./docs/screenshots/Blueprint-Studio-Versailles-EN.png)
+
+<details>
+<summary>Deutsche Bildschirmansicht</summary>
+
+![Blueprint Studio mit dem Versailles-Claim-Graphen, dem KI-Einwand und der dokumentierten Präzisierung](./docs/screenshots/Blueprint-Studio-Versailles.png)
+
+</details>
+
 An earlier attempt to build this with LLM assistance failed. The specification proved complete and detailed enough to serve as a serious engineering brief — which is exactly how it was used. If you want to extend it (consolidation engine, certification workflow, multi-user), the spec's phase 2+ roadmap is the map. No conditions, no equity claims, no strings attached. The goal is that this exists, not that I own it.
 
 -----
