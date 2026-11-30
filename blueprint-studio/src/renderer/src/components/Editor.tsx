@@ -13,7 +13,7 @@ import { SnapshotsDialog } from './SnapshotsDialog'
 
 export interface EditorDialogs {
   createNode(nodeType: NodeType): void
-  editNode(nodeId: string): void
+  editNode(nodeId: string, refinementAttackId?: string): void
   pendingEdge(edge: PendingEdge): void
   snapshots(): void
 }
@@ -21,13 +21,13 @@ export interface EditorDialogs {
 export function Editor(): React.JSX.Element {
   const blueprint = useStudio((s) => s.blueprint)!
   const [createType, setCreateType] = useState<NodeType | null>(null)
-  const [editId, setEditId] = useState<string | null>(null)
+  const [edit, setEdit] = useState<{ nodeId: string; refinementAttackId?: string } | null>(null)
   const [edge, setEdge] = useState<PendingEdge | null>(null)
   const [showSnapshots, setShowSnapshots] = useState(false)
 
   const dialogs: EditorDialogs = {
     createNode: setCreateType,
-    editNode: setEditId,
+    editNode: (nodeId, refinementAttackId) => setEdit({ nodeId, refinementAttackId }),
     pendingEdge: setEdge,
     snapshots: () => setShowSnapshots(true)
   }
@@ -52,8 +52,8 @@ export function Editor(): React.JSX.Element {
       <ValidationBar />
 
       {createType && <NodeEditor mode="create" nodeType={createType} onClose={() => setCreateType(null)} />}
-      {editId && blueprint.graph.nodes.some((n) => n.id === editId) && (
-        <NodeEditor mode="edit" nodeId={editId} onClose={() => setEditId(null)} />
+      {edit && blueprint.graph.nodes.some((n) => n.id === edit.nodeId) && (
+        <NodeEditor mode="edit" nodeId={edit.nodeId} refinementAttackId={edit.refinementAttackId} onClose={() => setEdit(null)} />
       )}
       {edge && <EdgeDialog pending={edge} onClose={() => setEdge(null)} />}
       {showSnapshots && <SnapshotsDialog onClose={() => setShowSnapshots(false)} />}

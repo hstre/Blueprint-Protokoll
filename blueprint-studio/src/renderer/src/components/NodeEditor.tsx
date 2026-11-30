@@ -5,7 +5,7 @@ import { CLAIM_STATUS_LABEL, CLAIM_TYPE_LABEL, NODE_TYPE_LABEL, REASON_TEMPLATES
 
 type Props =
   | { mode: 'create'; nodeType: NodeType; onClose: () => void }
-  | { mode: 'edit'; nodeId: string; onClose: () => void }
+  | { mode: 'edit'; nodeId: string; refinementAttackId?: string; onClose: () => void }
 
 const CONTENT_HINT: Partial<Record<NodeType, string>> = {
   QUESTION: 'Präzise Leitfrage + erwartetes Ergebnisformat + Abbruchkriterium.',
@@ -22,6 +22,7 @@ const CONTENT_HINT: Partial<Record<NodeType, string>> = {
 export function NodeEditor(props: Props): React.JSX.Element {
   const { blueprint, addNode, updateNode, deleteNode } = useStudio()
   const bp = blueprint!
+  const refinementAttackId = props.mode === 'edit' ? props.refinementAttackId : undefined
   const existing: BpNode | undefined = props.mode === 'edit' ? bp.graph.nodes.find((n) => n.id === props.nodeId) : undefined
   const nodeType: NodeType = props.mode === 'create' ? props.nodeType : existing!.nodeType
 
@@ -65,7 +66,11 @@ export function NodeEditor(props: Props): React.JSX.Element {
     if (props.mode === 'create') {
       addNode(nodeType, fields, reason)
     } else {
-      updateNode(props.nodeId, fields, reason)
+      const { error } = updateNode(props.nodeId, fields, reason, refinementAttackId)
+      if (error) {
+        setError(error)
+        return
+      }
     }
     props.onClose()
   }
@@ -81,7 +86,7 @@ export function NodeEditor(props: Props): React.JSX.Element {
     <div className="modal-backdrop" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>
-          {props.mode === 'create' ? `${NODE_TYPE_LABEL[nodeType]} anlegen` : `${existing?.humanId} bearbeiten`}
+          {props.mode === 'create' ? `${NODE_TYPE_LABEL[nodeType]} anlegen` : `${existing?.humanId} ${refinementAttackId ? 'präzisieren' : 'bearbeiten'}`}
           <span style={{ color: 'var(--text-dim)', fontWeight: 400, fontSize: 13 }}> · {NODE_TYPE_LABEL[nodeType]}</span>
         </h2>
 
@@ -207,14 +212,14 @@ export function NodeEditor(props: Props): React.JSX.Element {
         {error && <div className="error-text">{error}</div>}
 
         <div className="actions">
-          {props.mode === 'edit' && (
+          {props.mode === 'edit' && !refinementAttackId && (
             <button className="danger" style={{ marginRight: 'auto' }} onClick={remove} title="Nur möglich, wenn keine Kanten anliegen">
               Löschen
             </button>
           )}
           <button onClick={props.onClose}>Abbrechen</button>
           <button className="primary" disabled={!formValid} onClick={save}>
-            {props.mode === 'create' ? 'Anlegen' : 'Speichern'}
+            {props.mode === 'create' ? 'Anlegen' : refinementAttackId ? 'Präzisierung speichern' : 'Speichern'}
           </button>
         </div>
       </div>

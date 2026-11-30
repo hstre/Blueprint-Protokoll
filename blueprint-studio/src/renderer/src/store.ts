@@ -40,7 +40,7 @@ interface StudioState {
   select(nodeId: string | null): void
 
   addNode(nodeType: NodeType, fields: Partial<BpNode> & { title: string }, reason: string, actor?: Actor): BpNode | null
-  updateNode(nodeId: string, fields: Partial<BpNode>, reason: string): CascadeImpact[]
+  updateNode(nodeId: string, fields: Partial<BpNode>, reason: string, refinementAttackId?: string): { error?: string }
   deleteNode(nodeId: string, reason: string): { blocked?: string }
   moveNode(nodeId: string, x: number, y: number): void
   addEdge(from: string, to: string, edgeType: EdgeType, reason: string): { error?: string }
@@ -48,7 +48,7 @@ interface StudioState {
 
   startAiAttack(claimId: string): Promise<AttackState[]>
   addPeerAttack(draft: AttackDraft, reason: string): AttackState | null
-  respondToAttack(attackId: string, action: 'refine' | 'defend' | 'abandon', text: string): { error?: string }
+  respondToAttack(attackId: string, action: 'defend' | 'abandon', text: string): { error?: string }
 
   commitSnapshot(reason: string): Snapshot | null
   changeStatus(to: BlueprintStatus, reason: string): { error?: string }
@@ -70,7 +70,7 @@ function delta(
   reason: string,
   cascadeImpacts: string[] = [],
   actor: Actor = 'user'
-): void {
+): string {
   const entry: DeltaLogEntry = {
     id: uid('d'),
     timestamp: new Date().toISOString(),
@@ -83,6 +83,7 @@ function delta(
   }
   bp.deltaLog = [...bp.deltaLog, entry]
   bp.updatedAt = entry.timestamp
+  return entry.id
 }
 
 export const useStudio = create<StudioState>((set, get) => {
@@ -154,32 +155,41 @@ export const useStudio = create<StudioState>((set, get) => {
       return created
     },
 
-    updateNode(nodeId, fields, reason) {
+    updateNode(nodeId, fields, reason, refinementAttackId) {
       const bp = get().blueprint
-      if (!bp || !reason.trim()) return []
+      const node = bp?.graph.nodes.find((n) => n.id === nodeId)
+      if (!bp || !node) return { error: 'Knoten nicht gefunden.' }
+      if (!reason.trim()) return { error: 'Begründung ist Pflicht.' }
+
+      const updated = { ...node, ...fields, updatedAt: new Date().toISOString() }
+      const claimChanged =
+        updated.title.trim() !== node.title.trim() ||
+        updated.content.trim() !== node.content.trim() ||
+        updated.claimType !== node.claimType ||
+        updated.scopeId !== node.scopeId
+      const statusChanged = updated.claimStatus !== node.claimStatus
+      if (refinementAttackId) {
+        const attack = bp.graph.attacks.find((a) => a.id === refinementAttackId)
+        if (
+          node.nodeType !== 'CLAIM' || !attack || attack.targetClaimId !== nodeId || attack.responseState !== 'open' ||
+          (attack.requiredResponse !== 'any' && attack.requiredResponse !== 'refine')
+        ) return { error: 'Dieser Einwand kann hier nicht durch Präzisieren beantwortet werden.' }
+        if (!claimChanged || updated.claimStatus === 'X') {
+          return { error: 'Ändere die Aussage, ihren Geltungsbereich oder ihren Typ, um den Einwand zu beantworten.' }
+        }
+      }
+
       let impacts: CascadeImpact[] = []
       mutate((b) => {
-        const node = b.graph.nodes.find((n) => n.id === nodeId)
-        if (!node) return b
-        const substantive =
-          (fields.title !== undefined && fields.title !== node.title) ||
-          (fields.content !== undefined && fields.content !== node.content) ||
-          (fields.claimStatus !== undefined && fields.claimStatus !== node.claimStatus) ||
-          (fields.claimType !== undefined && fields.claimType !== node.claimType) ||
-          (fields.scopeId !== undefined && fields.scopeId !== node.scopeId)
-        const statusChanged = fields.claimStatus !== undefined && fields.claimStatus !== node.claimStatus
-        const updated = { ...node, ...fields, updatedAt: new Date().toISOString() }
         let graph: GraphState = {
           ...b.graph,
           nodes: b.graph.nodes.map((n) => (n.id === nodeId ? updated : n))
         }
-        // tremor system: substantive change to a claim downgrades dependents
-        if (substantive && node.nodeType === 'CLAIM') {
+        if ((claimChanged || statusChanged) && node.nodeType === 'CLAIM') {
           impacts = computeCascade(graph, nodeId)
           graph = applyCascade(graph, impacts)
         }
-        b.graph = graph
-        delta(
+        const revisionId = delta(
           b,
           statusChanged ? 'status_change' : 'edit_node',
           [nodeId],
@@ -187,10 +197,22 @@ export const useStudio = create<StudioState>((set, get) => {
           reason,
           impacts.map((i) => `${i.humanId}: ${i.oldStatus}→${i.newStatus}`)
         )
+        if (refinementAttackId) {
+          graph.attacks = graph.attacks.map((attack) => attack.id === refinementAttackId ? {
+            ...attack,
+            responseState: 'responded',
+            responseAction: 'refine',
+            responseText: reason,
+            responseRevisionId: revisionId,
+            respondedAt: updated.updatedAt
+          } : attack)
+          delta(b, 'attack_responded', [refinementAttackId], `${node.humanId} präzisiert`, reason)
+        }
+        b.graph = graph
         return b
       })
       if (impacts.length) set({ cascadeHighlight: impacts.map((i) => i.nodeId) })
-      return impacts
+      return {}
     },
 
     deleteNode(nodeId, reason) {
@@ -327,10 +349,11 @@ export const useStudio = create<StudioState>((set, get) => {
       const bp = get().blueprint
       if (!bp) return { error: 'Kein Blueprint.' }
       const attack = bp.graph.attacks.find((a) => a.id === attackId)
-      if (!attack) return { error: 'Angriff nicht gefunden.' }
+      if (!attack || attack.responseState !== 'open') return { error: 'Kein offener Angriff gefunden.' }
+      if (action !== 'defend' && action !== 'abandon') return { error: 'Präzisierungen müssen im Claim-Editor gespeichert werden.' }
       if (attack.requiredResponse !== 'any' && attack.requiredResponse !== action)
         return { error: `Dieser Angriff verlangt: ${attack.requiredResponse}.` }
-      if ((action === 'defend' || action === 'abandon') && !text.trim())
+      if (!text.trim())
         return { error: 'Begründung ist Pflicht.' }
       const claim = bp.graph.nodes.find((n) => n.id === attack.targetClaimId)
       mutate((b) => {
@@ -361,7 +384,7 @@ export const useStudio = create<StudioState>((set, get) => {
           )
           set({ cascadeHighlight: impacts.map((i) => i.nodeId) })
         } else {
-          delta(b, 'attack_responded', [attackId], `Antwort auf Angriff gegen ${claim?.humanId ?? '?'} (${action})`, text || `Antwort: ${action}`)
+          delta(b, 'attack_responded', [attackId], `Antwort auf Angriff gegen ${claim?.humanId ?? '?'} (${action})`, text)
         }
         return b
       })

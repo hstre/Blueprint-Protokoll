@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
 const SHOT = process.env.SHOT_DIR ?? '.'
@@ -58,39 +59,74 @@ await step('offener Angriff blockiert den Compiler', async () => {
   await page.waitForSelector('.validation-bar .err')
 })
 
-await step('angriff verteidigen', async () => {
-  const card = page.locator('.attack-card').first()
-  const defendBtn = card.locator('button:has-text("Verteidigen")')
-  if (await defendBtn.isEnabled()) {
-    await defendBtn.click()
-  } else {
-    await card.locator('button:has-text("Präzisieren")').click()
-    // refine opens the editor; close it (change tracked separately) then write response
-    await page.click('.modal button:has-text("Abbrechen")')
-  }
-  await card.locator('textarea').fill('Der Einwand greift nicht, weil der Scope explizit Grenzregionen einschließt und der Test T1 genau das prüft.')
-  await card.locator('button:has-text("Antwort festhalten")').click()
-  await page.waitForSelector('.attack-card.responded')
-})
+const refinementReason = 'Geltung der Aussage anhand des Einwands konkretisiert.'
+const saveRefinement = async (modal) => {
+  const content = modal.locator('textarea').first()
+  await content.fill(`${await content.inputValue()} Die Aussage gilt unter den Bedingungen des gewählten Geltungsbereichs.`)
+  await modal.getByLabel('Änderungsbegründung').fill(refinementReason)
+  await modal.getByRole('button', { name: 'Präzisierung speichern' }).click()
+  await modal.waitFor({ state: 'detached' })
+}
 
-await step('alle angriffe beantwortet → compiler wieder grün', async () => {
-  // respond to remaining open attacks if any
-  for (let i = 0; i < 5; i++) {
-    const open = page.locator('.attack-card:not(.responded)')
-    if ((await open.count()) === 0) break
+await step('alle Angriffe bearbeiten → Compiler wieder grün', async () => {
+  const open = page.locator('.attack-card.open')
+  const count = await open.count()
+  for (let i = 0; i < count; i++) {
     const card = open.first()
-    const defendBtn = card.locator('button:has-text("Verteidigen")')
-    if (await defendBtn.isEnabled()) await defendBtn.click()
-    else {
-      await card.locator('button:has-text("Präzisieren")').click()
-      const modal = page.locator('.modal')
-      if (await modal.count()) await page.click('.modal button:has-text("Abbrechen")')
+    const defend = card.getByRole('button', { name: 'Verteidigen' })
+    const refine = card.getByRole('button', { name: 'Präzisieren' })
+    if (await defend.isEnabled()) {
+      await defend.click()
+    } else if (await refine.isEnabled()) {
+      await refine.click()
+      await saveRefinement(page.locator('.modal'))
+      continue
+    } else {
+      await card.getByRole('button', { name: 'Aufgeben' }).click()
     }
     await card.locator('textarea').fill('Beantwortet im Test: Begründung folgt der Protokollregel.')
-    await card.locator('button:has-text("Antwort festhalten")').click()
-    await page.waitForTimeout(200)
+    await card.getByRole('button', { name: 'Antwort festhalten' }).click()
   }
-  await page.waitForSelector('.validation-bar .ok', { timeout: 5000 })
+  await page.waitForSelector('.validation-bar .ok')
+})
+
+await step('Präzisieren erfordert eine gespeicherte Claim-Änderung', async () => {
+  const attackText = 'Die Voraussetzungen sollten in der Aussage selbst stehen.'
+  await page.getByRole('button', { name: /Peer-Angriff erfassen/ }).click()
+  const form = page.locator('.suggestion-card').filter({ hasText: 'Ziel-Claim' })
+  await form.locator('select').first().selectOption({ index: 1 })
+  await form.locator('textarea').fill(attackText)
+  await form.getByRole('button', { name: 'Angriff erfassen' }).click()
+  const card = page.locator('.attack-card').filter({ hasText: attackText })
+  const submit = page.getByRole('button', { name: 'Einreichen' })
+  const refine = card.getByRole('button', { name: 'Präzisieren' })
+  const modal = page.locator('.modal')
+
+  await refine.click()
+  await modal.getByRole('button', { name: 'Abbrechen' }).click()
+  assert.equal(await submit.isEnabled(), false)
+  assert.equal(await card.locator('textarea').count(), 0)
+
+  await refine.click()
+  const content = modal.locator('textarea').first()
+  await content.fill(`${await content.inputValue()} `)
+  await modal.getByLabel('Änderungsbegründung').fill(refinementReason)
+  await modal.getByRole('button', { name: 'Präzisierung speichern' }).click()
+  await modal.getByText('Ändere die Aussage', { exact: false }).waitFor()
+  assert.equal(await submit.isEnabled(), false)
+
+  await saveRefinement(modal)
+  await card.locator('div').filter({ hasText: refinementReason }).last().waitFor()
+  await page.waitForSelector('.validation-bar .ok')
+  await page.waitForFunction(({ attackText, refinementReason }) => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('bp:'))
+    if (!key) return false
+    const blueprint = JSON.parse(localStorage.getItem(key))
+    const attack = blueprint.graph.attacks.find((attack) => attack.attackText === attackText)
+    const revision = blueprint.deltaLog.find((entry) => entry.id === attack?.responseRevisionId)
+    return attack?.responseState === 'responded' && attack.responseAction === 'refine' &&
+      revision?.changeType === 'edit_node' && revision.targetIds.includes(attack.targetClaimId) && revision.reason === refinementReason
+  }, { attackText, refinementReason })
 })
 
 await step('commit snapshot', async () => {

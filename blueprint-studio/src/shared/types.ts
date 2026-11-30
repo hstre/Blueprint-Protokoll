@@ -100,6 +100,7 @@ export interface AttackState {
   responseState: ResponseState
   responseAction?: RequiredResponse
   responseText?: string
+  responseRevisionId?: string
   createdAt: string
   respondedAt?: string
 }
