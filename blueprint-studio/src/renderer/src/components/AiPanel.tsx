@@ -247,12 +247,12 @@ function AttackCard({
 }: {
   attack: AttackState
   dialogs: EditorDialogs
-  respond: (id: string, action: 'refine' | 'defend' | 'abandon', text: string) => { error?: string }
+  respond: (id: string, action: 'defend' | 'abandon', text: string) => { error?: string }
   selectNode: (id: string) => void
 }): React.JSX.Element {
   const bp = useStudio((s) => s.blueprint)!
   const target = bp.graph.nodes.find((n) => n.id === attack.targetClaimId)
-  const [action, setAction] = useState<'refine' | 'defend' | 'abandon' | null>(null)
+  const [action, setAction] = useState<'defend' | 'abandon' | null>(null)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
 
@@ -286,11 +286,8 @@ function AttackCard({
         <>
           <div className="actions">
             <button
-              disabled={!allowed('refine')}
-              onClick={() => {
-                setAction('refine')
-                if (target) dialogs.editNode(target.id)
-              }}
+              disabled={!target || !allowed('refine')}
+              onClick={() => target && dialogs.editNode(target.id, attack.id)}
               title="Claim präzisieren (öffnet Editor)"
             >
               Präzisieren
@@ -307,11 +304,9 @@ function AttackCard({
               <textarea
                 autoFocus
                 placeholder={
-                  action === 'refine'
-                    ? 'Was wurde präzisiert? (nach der Änderung im Editor)'
-                    : action === 'defend'
-                      ? 'Verteidigung: warum hält der Claim dem Angriff stand?'
-                      : 'Warum wird der Claim aufgegeben? (Status → verworfen, Kaskade läuft)'
+                  action === 'defend'
+                    ? 'Verteidigung: warum hält der Claim dem Angriff stand?'
+                    : 'Warum wird der Claim aufgegeben? (Status → verworfen, Kaskade läuft)'
                 }
                 value={text}
                 onChange={(e) => setText(e.target.value)}
