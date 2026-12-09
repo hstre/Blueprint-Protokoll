@@ -191,3 +191,82 @@ describe('graph utilities', () => {
     expect(graphHash(changed)).not.toBe(h1)
   })
 })
+
+describe('decisions after a claim is withdrawn', () => {
+  function scenario() {
+    const bp = demoBlueprint()
+    const [premise, independent] = bp.graph.nodes.filter((n) => n.nodeType === 'CLAIM')
+    const decision = bp.graph.nodes.find((n) => n.nodeType === 'DECISION')!
+    // Start with just one supporting claim for the affected decision.
+    bp.graph.edges = bp.graph.edges.filter((e) => e.from !== independent.id || e.to !== decision.id)
+    return { bp, premise, independent, decision }
+  }
+
+  function withdraw(graph: GraphState, premise: BpNode): GraphState {
+    const current: GraphState = {
+      ...graph,
+      nodes: graph.nodes.map((n) => n.id === premise.id ? { ...n, claimStatus: 'X' } : n)
+    }
+    return applyCascade(current, computeCascade(current, premise.id))
+  }
+
+  it('blocks submission when the only directly linked support was withdrawn', () => {
+    const { bp, premise, decision } = scenario()
+    expect(validate(bp.graph).submittable).toBe(true)
+    const result = validate(withdraw(bp.graph, premise))
+    expect(result.submittable).toBe(false)
+    expect(result.errors).toEqual([
+      expect.objectContaining({ type: 'decision_support_withdrawn', nodeIds: [decision.id, premise.id] })
+    ])
+  })
+
+  it('flags only the dependent decision after an indirect withdrawal and preserves the old snapshot', () => {
+    const { bp, premise, decision, independent } = scenario()
+    const derived = add(bp, 'CLAIM', {
+      title: 'Abgeleitete Aussage', claimType: 'L', claimStatus: 'S', scopeId: premise.scopeId, statusRationale: 'r'
+    })
+    bp.graph.edges = bp.graph.edges.filter((e) => e.from !== premise.id || e.to !== decision.id)
+    edge(bp, premise, derived, 'supports')
+    edge(bp, derived, decision, 'supports')
+    const unaffected = add(bp, 'DECISION', { title: 'Unabhängige Entscheidung' })
+    edge(bp, independent, unaffected, 'supports')
+
+    const snapshot: GraphState = JSON.parse(JSON.stringify(bp.graph))
+    const hash = graphHash(snapshot)
+    const current = withdraw(bp.graph, premise)
+    const result = validate(current)
+    expect(result.errors).toEqual([
+      expect.objectContaining({ type: 'decision_support_withdrawn', nodeIds: [decision.id, derived.id] })
+    ])
+    expect(current.edges).toEqual(snapshot.edges)
+    expect(current.nodes.find((n) => n.id === derived.id)?.claimStatus).toBe('W')
+    expect(current.nodes.find((n) => n.id === unaffected.id)).toEqual(unaffected)
+    expect(graphHash(snapshot)).toBe(hash)
+    expect(validate(snapshot).submittable).toBe(true)
+    expect(snapshot.nodes.find((n) => n.id === premise.id)?.claimStatus).not.toBe('X')
+  })
+
+  it('leaves the gate open when another support path survives, and after support is replaced', () => {
+    const { bp, premise, independent, decision } = scenario()
+    const current = withdraw(bp.graph, premise)
+    expect(validate(current).submittable).toBe(false)
+    edge(bp, independent, decision, 'supports')
+    expect(validate(withdraw(bp.graph, premise)).submittable).toBe(true)
+  })
+
+  it('does not let optional support replace a withdrawn required premise', () => {
+    const { bp, premise, independent, decision } = scenario()
+    edge(bp, decision, premise, 'requires')
+    edge(bp, independent, decision, 'supports')
+    expect(validate(withdraw(bp.graph, premise)).errors).toEqual([
+      expect.objectContaining({ type: 'decision_support_withdrawn', nodeIds: [decision.id, premise.id] })
+    ])
+  })
+
+  it('does not change the gate for an ordinary precision edit', () => {
+    const { bp, premise } = scenario()
+    premise.content += ' Präzisierung ohne Rückzug.'
+    const current = applyCascade(bp.graph, computeCascade(bp.graph, premise.id))
+    expect(validate(current).submittable).toBe(true)
+  })
+})

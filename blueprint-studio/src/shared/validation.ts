@@ -108,20 +108,61 @@ export function validate(graph: GraphState): ValidationResult {
     })
   }
 
-  // 6. decision must rest on claims
+  // 6. A withdrawn claim remains in the graph for audit, not as current support.
+  const requires = new Map<string, Set<string>>()
+  const supports = new Map<string, Set<string>>()
+  for (const e of graph.edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue
+    if (e.edgeType !== 'supports' && e.edgeType !== 'requires') continue
+    const [index, dependent, premise] = e.edgeType === 'requires'
+      ? [requires, e.from, e.to] as const
+      : [supports, e.to, e.from] as const
+    const premises = index.get(dependent) ?? new Set<string>()
+    premises.add(premise)
+    index.set(dependent, premises)
+  }
+  const unavailable = new Set(claims.filter((c) => c.claimStatus === 'X').map((c) => c.id))
+  // Follow required premises and sole support transitively. An alternative
+  // support edge only keeps a path open; the compiler does not judge its merits.
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const node of graph.nodes) {
+      if (unavailable.has(node.id)) continue
+      const required = requires.get(node.id)
+      const alternatives = supports.get(node.id)
+      if ((required && [...required].some((id) => unavailable.has(id))) ||
+          (alternatives?.size && [...alternatives].every((id) => unavailable.has(id)))) {
+        unavailable.add(node.id)
+        changed = true
+      }
+    }
+  }
   const decisions = graph.nodes.filter((n) => n.nodeType === 'DECISION')
   for (const d of decisions) {
-    const support = graph.edges.some(
-      (e) =>
-        (e.edgeType === 'supports' && e.to === d.id && byId.get(e.from)?.nodeType === 'CLAIM') ||
-        (e.edgeType === 'requires' && e.from === d.id && byId.get(e.to)?.nodeType === 'CLAIM')
-    )
-    if (!support) {
+    const required = [...(requires.get(d.id) ?? [])]
+    const directClaims = [...new Set([...(supports.get(d.id) ?? []), ...required])]
+      .filter((id) => byId.get(id)?.nodeType === 'CLAIM')
+    if (directClaims.length === 0) {
       errors.push({
         type: 'decision_without_supporting_claims',
         severity: 'error',
         message: `Ergebnis ${label(d)} wird von keinem Claim gestützt (supports-Kante fehlt).`,
         nodeIds: [d.id],
+        blockId: 'SYNTHESIS'
+      })
+      continue
+    }
+    const blockedRequired = required.filter((id) => unavailable.has(id))
+    const blockedClaims = directClaims.filter((id) => unavailable.has(id))
+    if (unavailable.has(d.id) || blockedClaims.length === directClaims.length) {
+      const blocked = [...new Set([...blockedRequired, ...blockedClaims,
+        ...[...(supports.get(d.id) ?? [])].filter((id) => unavailable.has(id))])]
+      errors.push({
+        type: 'decision_support_withdrawn',
+        severity: 'error',
+        message: `Ergebnis ${label(d)} muss erneut geprüft werden: Eine erforderliche oder die letzte stützende Begründung ist nach einem Rückzug nicht mehr tragfähig.`,
+        nodeIds: [d.id, ...blocked],
         blockId: 'SYNTHESIS'
       })
     }

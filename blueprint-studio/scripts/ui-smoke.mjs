@@ -150,6 +150,56 @@ await step('Δ-log hat einträge', async () => {
   if (count < 4) throw new Error('zu wenige Δ-Einträge: ' + count)
 })
 
+await step('Rückzug der letzten Stütze blockiert Validieren, alte Revision bleibt', async () => {
+  const stored = () => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('bp:'))
+    return key ? JSON.parse(localStorage.getItem(key)) : null
+  }
+  await page.waitForFunction(() => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('bp:'))
+    const bp = key ? JSON.parse(localStorage.getItem(key)) : null
+    return bp?.status === 'in_review' && bp.snapshots.length === 2
+  })
+  const snapshotCount = (await page.evaluate(stored)).snapshots.length
+  const validateButton = page.getByRole('button', { name: 'Validieren' })
+  await validateButton.click()
+  await page.locator('.modal textarea').fill('Stand vor dem Rückzug formal validiert.')
+  await page.locator('.modal button.primary').click()
+  await page.waitForSelector('.status-chip.validated')
+  for (const claim of ['C1', 'C2']) {
+    const reason = `Rückzug von ${claim} im Test`
+    await page.getByRole('button', { name: /Peer-Angriff erfassen/ }).click()
+    const form = page.locator('.suggestion-card').filter({ hasText: 'Ziel-Claim' })
+    const target = await form.locator('select').first().locator('option', { hasText: `${claim} —` }).getAttribute('value')
+    await form.locator('select').first().selectOption(target)
+    await form.locator('textarea').fill(reason)
+    await form.getByRole('button', { name: 'Angriff erfassen' }).click()
+    const card = page.locator('.attack-card').filter({ hasText: reason })
+    await card.getByRole('button', { name: 'Aufgeben' }).click()
+    await card.locator('textarea').fill('Diese Aussage trägt nicht mehr.')
+    await card.getByRole('button', { name: 'Antwort festhalten' }).click()
+    await card.locator('textarea').waitFor({ state: 'detached' })
+    if (claim === 'C1') {
+      await page.waitForSelector('.validation-bar .ok')
+      await page.waitForSelector('.status-chip.validated')
+      assert.equal(await page.getByRole('button', { name: 'Zertifizieren' }).isEnabled(), true)
+    }
+  }
+  await page.waitForSelector('.validation-bar .err')
+  await page.waitForSelector('.status-chip.in_review')
+  assert.equal(await validateButton.isEnabled(), false)
+  await page.locator('.validation-bar .err').click()
+  await page.getByText('muss erneut geprüft werden', { exact: false }).first().waitFor()
+  await page.waitForFunction((count) => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('bp:'))
+    const bp = JSON.parse(localStorage.getItem(key))
+    const claims = bp.graph.nodes.filter((node) => node.nodeType === 'CLAIM')
+    const old = bp.snapshots.at(-1).graph.nodes.filter((node) => node.nodeType === 'CLAIM')
+    return bp.snapshots.length === count && claims.length === 2 &&
+      claims.every((node) => node.claimStatus === 'X') && old.every((node) => node.claimStatus !== 'X')
+  }, snapshotCount)
+})
+
 await step('zurück zur übersicht, blueprint persistiert', async () => {
   await page.click('.toolbar button[title="Zur Übersicht"]')
   await page.waitForSelector('.bp-card')

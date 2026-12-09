@@ -92,7 +92,19 @@ export const useStudio = create<StudioState>((set, get) => {
     const bp = get().blueprint
     if (!bp) return
     const next = fn({ ...bp })
-    set({ blueprint: next, validation: validate(next.graph), dirty: true })
+    const validation = validate(next.graph)
+    // Keep historical snapshots as they are; only the working approval expires.
+    if (next.status === 'validated' || next.status === 'certified') {
+      const decisions = validation.errors
+        .filter((issue) => issue.type === 'decision_support_withdrawn')
+        .map((issue) => issue.nodeIds[0])
+      if (decisions.length > 0) {
+        next.status = 'in_review'
+        delta(next, 'blueprint_status_change', [next.id, ...decisions], 'Status → in_review',
+          'Eine Entscheidung hat nach dem Rückzug keine tragfähige Begründung mehr.')
+      }
+    }
+    set({ blueprint: next, validation, dirty: true })
     persist(next)
   }
 

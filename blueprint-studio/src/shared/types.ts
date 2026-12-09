@@ -179,6 +179,7 @@ export type ValidationErrorType =
   | 'unresolved_attack'
   | 'circular_dependency_detected'
   | 'decision_without_supporting_claims'
+  | 'decision_support_withdrawn'
   | 'assumption_without_justification'
   | 'contradiction_unresolved'
 
